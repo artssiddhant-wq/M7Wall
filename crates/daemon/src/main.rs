@@ -2,6 +2,7 @@
 
 mod arena;
 mod audio;
+mod extras;
 mod governor;
 mod proxy;
 mod shader;
@@ -35,7 +36,7 @@ use m7wall_shared::{
 };
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CreateMutexW, GetCurrentProcess, GetCurrentThread, ReleaseMutex,
@@ -316,6 +317,7 @@ fn run() -> Result<()> {
                 }
             });
     }
+    extras::start();
     let mut running = true;
     let mut tray_paused = false;
     let mut tray_has_wallpapers = !daemon.config.library.is_empty();
@@ -413,6 +415,7 @@ fn run() -> Result<()> {
             }
         }
     }
+    extras::stop();
     drop(daemon);
     drop(tray);
     tray_icon::TrayIconEvent::set_event_handler(None::<fn(tray_icon::TrayIconEvent)>);
@@ -554,10 +557,20 @@ impl Tray {
         let toggle = MenuItem::new("Pause", has_wallpapers, None);
         let next = MenuItem::new("Next Wallpaper", has_wallpapers, None);
         let exit = MenuItem::new("Exit", true, None);
+        let clock = CheckMenuItem::new("Clock Widget", true, true, None);
+        let taskbar = CheckMenuItem::new("Transparent Taskbar", true, true, None);
+        // start() runs after the tray is built, so read the saved choice from disk.
+        if let Ok(dir) = config_dir() {
+            clock.set_checked(!dir.join("clock.off").exists());
+            taskbar.set_checked(!dir.join("taskbar.off").exists());
+        }
         menu.append_items(&[
             &open,
             &toggle,
             &next,
+            &PredefinedMenuItem::separator(),
+            &clock,
+            &taskbar,
             &PredefinedMenuItem::separator(),
             &exit,
         ])?;
@@ -568,7 +581,14 @@ impl Tray {
             (exit.id().clone(), TrayAction::Exit),
         ];
         let menu_target = endpoint.clone();
+        let extra_items = [
+            (clock.id().clone(), extras::Feature::Clock),
+            (taskbar.id().clone(), extras::Feature::Taskbar),
+        ];
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if let Some((_, feature)) = extra_items.iter().find(|(id, _)| id == &event.id) {
+                feature.toggle();
+            }
             if let Some((_, action)) = actions.iter().find(|(id, _)| id == &event.id) {
                 menu_target.post(Request::Tray(*action));
             }
